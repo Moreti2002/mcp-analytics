@@ -1,91 +1,139 @@
-# mcp-analytics — the Cálculo layer of Finance Brain
+# mcp-analytics
 
-A small, **honest** quant library for cointegration-based pairs trading, exposed as an MCP
-server. It is the statistical decision layer of Finance Brain: the LLM (Scout / the agent)
-opines and narrates; **this layer decides and sizes**. A backtest that lies is worse than
-none, so correctness and anti-lookahead discipline come before everything else.
+A camada de **calculo** do [Finance Brain](../finance-brain): uma biblioteca quantitativa para
+pairs trading baseado em cointegracao, exposta como servidor MCP. E a camada que **decide e
+dimensiona** com estatistica; o LLM (os agentes do Finance Brain) apenas opina e narra. Um backtest
+que mente e pior que nenhum, entao correcao e disciplina anti-lookahead vem antes de tudo.
 
-It mirrors the structure and the `{"ok": ..., "data": ...}` return envelope of the Scout MCP
-(`mcp-market-research`): every tool is a thin, stateless shell over a pure, offline-testable
-core. Only the data loader, the server and the healthcheck ever touch the network.
+Espelha a arquitetura e o envelope de retorno `{"ok": ..., "data": ...}` do servidor de dados Scout
+(`mcp-market-research`): cada ferramenta e uma casca fina e sem estado sobre um nucleo puro e
+testavel offline. Apenas o carregador de dados, o servidor e o healthcheck tocam a rede.
 
-## The anti-lookahead guarantees (the prime directive)
+## Por que existe
 
-Every decision at time `t` uses only information available up to `t`. Concretely, enforced in
-code and covered by tests:
+Da analise critica de `TradingAgents` e `ai-hedge-fund` (em `finance-brain/ANALISE_REPOS.md`), a
+lacuna que nenhum dos dois preencheu foi **validacao out-of-sample seria com custos realistas**.
+Backtests sem custos e sem separacao treino/teste superestimam retorno e enganam. Esta camada existe
+exatamente para fazer isso direito.
 
-- **Rolling statistics only.** The z-score uses a rolling mean/std (`model/spread.py`), never
-  whole-series statistics. Mutating `spread[t+k]` cannot change `z[t]` for `t < t+k`.
-- **D+1 execution lag.** The backtest sets `positions = signals.shift(1)` before applying
-  returns (`backtest/engine.py`). Decision and execution never share a price; `equity[t]`
-  depends only on prices and signals up to `t`.
-- **Calibration on TRAIN only.** Pair selection, the hedge ratio and the thresholds are fixed
-  on the training slice; the test slice is untouched until application
-  (`validation/walk_forward.py`). In-sample and out-of-sample metrics are reported separately —
-  the gap between them is the overfitting index.
-- **Causal rolling hedge ratio.** The optional rolling beta uses only its trailing window.
+## Garantias anti-lookahead (a diretriz suprema)
 
-## Costs from day 1
+Toda decisao no instante `t` usa apenas informacao disponivel ate `t`. Imposto em codigo e coberto
+por testes:
 
-Never optional. `commission_bps + slippage_bps` are charged on **each leg** of **every** open
-and close (four incidences per round trip), and a daily short-borrow carry
-(`borrow_rate_annual / 252`) is debited on the short leg while the position is open. Enabling
-costs always reduces the final return — there is a test that asserts exactly this.
+- **Apenas estatistica movel (rolling).** O z-score usa media/desvio em janela movel
+  (`model/spread.py`), nunca a serie inteira. Alterar `spread[t+k]` nao pode mudar `z[t]` para
+  `t < t+k`.
+- **Defasagem de execucao D+1.** O backtest faz `positions = signals.shift(1)` antes de aplicar os
+  retornos (`backtest/engine.py`). Decisao e execucao nunca compartilham o mesmo preco; `equity[t]`
+  depende apenas de precos e sinais ate `t`.
+- **Calibracao so no TREINO.** Selecao do par, hedge ratio e limiares sao fixados na fatia de treino;
+  a fatia de teste fica intocada ate a aplicacao (`validation/walk_forward.py`). Metricas in-sample e
+  out-of-sample sao reportadas separadamente — a diferenca entre elas e o indice de overfitting.
+- **Hedge ratio movel causal.** O beta rolling opcional usa apenas a janela passada.
 
-## Honest warnings
+## Custos desde o dia 1
 
-`performance_report` flags a **Sharpe > 3** or a **win rate > 90%** as a probable sign of
-overfitting or lookahead leakage. Too-good-to-be-true results should be loud.
+Nunca opcionais. `commission_bps + slippage_bps` sao cobrados em **cada perna** de **toda** abertura
+e fechamento (quatro incidencias por round-trip), e um carrego diario de aluguel do short
+(`borrow_rate_annual / 252`) e debitado sobre a perna vendida enquanto a posicao esta aberta. Ligar
+os custos sempre reduz o retorno final — ha um teste que afirma exatamente isso.
 
-## Modules (the 9 of the spec)
+## Avisos honestos
 
-| Module | File | Responsibility |
+O relatorio de performance sinaliza **Sharpe > 3** ou **win rate > 90%** como provavel sinal de
+overfitting ou vazamento de lookahead. Resultado bom demais tem de ser barulhento, nao comemorado.
+
+## Modulos (os 9 da especificacao)
+
+| Modulo | Arquivo | Responsabilidade |
 |---|---|---|
-| 1 | `data/loader.py` | Download (yfinance, adjusted), align (date intersection), cache to parquet |
-| 2a | `selection/correlation.py` | Cheap correlation pre-filter (on returns, not levels) |
-| 2b | `selection/cointegration.py` | Engle-Granger test + Bonferroni multiple-testing correction |
-| 3 | `model/hedge_ratio.py` | Static OLS beta (+ optional causal rolling beta) |
-| 4 | `model/spread.py` | Spread and rolling z-score |
-| 5 | `signals/rules.py` | Stateful entry/exit/stop signals |
-| 6 | `backtest/engine.py` | Day-by-day P&L with D+1 lag, costs and two-leg accounting |
-| 7 | `validation/walk_forward.py` | Temporal split and walk-forward (in-sample vs out-of-sample) |
-| 8 | `risk/sizing.py` | Half-life, vol-target position sizing, risk limits |
-| 9 | `metrics/performance.py` | Sharpe, Sortino, drawdown, CAGR, vs-benchmark, warnings |
+| 1 | `data/loader.py` | Baixa (yfinance, ajustado), alinha (intersecao de datas), cacheia em parquet |
+| 2a | `selection/correlation.py` | Pre-filtro barato por correlacao (de retornos, nao de niveis) |
+| 2b | `selection/cointegration.py` | Engle-Granger + correcao de multiplos testes (Bonferroni) |
+| 3 | `model/hedge_ratio.py` | Beta OLS estatico (+ beta rolling causal opcional) |
+| 4 | `model/spread.py` | Spread e z-score rolling |
+| 5 | `signals/rules.py` | Sinais com estado: entrada/saida/stop |
+| 6 | `backtest/engine.py` | P&L dia a dia com defasagem D+1, custos e contabilidade de duas pernas |
+| 7 | `validation/walk_forward.py` | Split temporal e walk-forward (in-sample vs out-of-sample) |
+| 8 | `risk/sizing.py` | Half-life, sizing por alvo de volatilidade, limites de risco |
+| 9 | `metrics/performance.py` | Sharpe, Sortino, drawdown, CAGR, vs-benchmark, avisos |
 
-## MCP tools
+## Ferramentas MCP
 
-- `test_cointegration(ticker_a, ticker_b, start, end)`
-- `find_pairs(tickers, start, end, min_corr=0.8, alpha=0.05, bonferroni=True)`
-- `analyze_spread(ticker_a, ticker_b, start, end, window=60)`
-- `run_pairs_backtest(ticker_a, ticker_b, start, end, split_date, ...)` — in-sample vs
-  out-of-sample, equity/trade summaries, overfitting warnings, buy-and-hold SPY benchmark
-- `walk_forward(ticker_a, ticker_b, start, end, train_window, test_window, step, ...)`
-- `performance_metrics(returns, periods_per_year=252)`
-- `estimate_half_life(ticker_a, ticker_b, start, end, window=60)`
-- `position_size(capital, n_active_pairs, vol_target=0.10, realized_vol=None)`
-- `risk_limits(capital, pair_vol, vol_target=0.10, correlation=None, ...)`
+| Ferramenta | O que faz |
+|---|---|
+| `test_cointegration(ticker_a, ticker_b, start, end)` | Engle-Granger: p-valor, hedge ratio, cointegrado? |
+| `find_pairs(tickers, start, end, min_corr=0.8, alpha=0.05, bonferroni=True)` | Pre-filtro por correlacao + cointegracao com Bonferroni; pares ranqueados |
+| `analyze_spread(ticker_a, ticker_b, start, end, window=60)` | Hedge ratio, half-life, z-score atual, estatisticas do spread |
+| `run_pairs_backtest(ticker_a, ticker_b, start, end, split_date, ...)` | Backtest com custos e D+1; in-sample vs out-of-sample, resumo de equity/trades, avisos, benchmark buy-and-hold (SPY) |
+| `walk_forward(ticker_a, ticker_b, start, end, train_window, test_window, step, ...)` | Tabela de performance treino vs teste por janela |
+| `performance_metrics(returns, periods_per_year=252)` | Metricas completas para uma serie de retornos arbitraria |
+| `estimate_half_life(ticker_a, ticker_b, start, end, window=60)` | Half-life da reversao (Ornstein-Uhlenbeck / AR(1)) |
+| `position_size(capital, n_active_pairs, vol_target=0.10, realized_vol=None)` | Capital por par com alvo de volatilidade |
+| `risk_limits(capital, pair_vol, vol_target=0.10, correlation=None, ...)` | Limites de posicao por volatilidade/correlacao |
 
-Long series are returned as summaries (stats + head/tail) so payloads stay sane; the library
-keeps full fidelity internally.
+Series longas voltam como resumo (estatisticas + head/tail) para manter o payload enxuto; a
+biblioteca guarda a serie completa internamente.
 
-## Install & run
+## Instalar e rodar
+
+Pre-requisitos: Python 3.11+ e `uv`.
 
 ```bash
 uv venv .venv
 uv pip install -e ".[dev]" --python .venv/bin/python
 
-# Run the offline test suite (the definition of done)
+# Suite de testes offline (a definicao de pronto: 44 testes, inclui anti-lookahead)
 .venv/bin/python -m pytest -q
 
-# Live smoke test (needs network for yfinance)
-.venv/bin/python -m analytics.healthcheck            # defaults to KO vs PEP
+# Smoke test ao vivo (precisa de rede para o yfinance)
+.venv/bin/python -m analytics.healthcheck                 # padrao: KO vs PEP
 .venv/bin/python -m analytics.healthcheck KO PEP 2021-01-01 2024-01-01
 ```
 
-Console scripts (after install): `mcp-analytics` (the server) and `analytics-healthcheck`.
+Scripts de console (apos instalar): `mcp-analytics` (o servidor) e `analytics-healthcheck`.
 
-## Philosophy
+### Registrar como MCP no Claude Code
 
-From `ANALISE_REPOS.md`: the gap neither reference repo filled is **serious out-of-sample
-validation with realistic costs**. That is exactly this layer's reason to exist. An honest
-skeleton that earns little is worth infinitely more than a sophisticated system that lies.
+```bash
+claude mcp add analytics -- /caminho/para/mcp-analytics/.venv/bin/python -m analytics.server.app
+```
+
+## Exemplo de uso (biblioteca, em Python)
+
+O nucleo e composto de funcoes puras sobre `pandas`, testaveis sem rede:
+
+```python
+from analytics.selection.cointegration import test_cointegration
+from analytics.data.loader import load_prices
+
+prices = load_prices(["KO", "PEP"], "2021-01-01", "2024-01-01")
+result = test_cointegration(prices["KO"], prices["PEP"])
+# {"pvalue": 0.27, "hedge_ratio": 0.26, "is_cointegrated": False}
+```
+
+## Arquitetura
+
+```
+src/analytics/
+  data/         # Modulo 1: carregamento e alinhamento de precos ajustados
+  selection/    # Modulos 2a/2b: correlacao e cointegracao (Bonferroni)
+  model/        # Modulos 3/4: hedge ratio e spread/z-score
+  signals/      # Modulo 5: regras de entrada/saida/stop
+  backtest/     # Modulo 6: engine com custos e defasagem D+1
+  validation/   # Modulo 7: split temporal e walk-forward
+  risk/         # Modulo 8: half-life, sizing, limites
+  metrics/      # Modulo 9: metricas de performance e avisos
+  server/app.py # servidor MCP (FastMCP) expondo as ferramentas
+  healthcheck.py
+tests/          # testes unitarios por modulo, incluindo os anti-lookahead obrigatorios
+```
+
+## Licenca
+
+MIT.
+
+---
+
+Documento e ferramenta de pesquisa para paper trading. Nao constitui recomendacao de investimento.
